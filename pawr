@@ -26,7 +26,7 @@ SCRIPT_DIR=$(dirname "$0")
 LOG_FILE="$SCRIPT_DIR/charge_log.csv"
 
 if [ $LOGGING -eq 1 ] && [ ! -f "$LOG_FILE" ]; then
-    echo "Time,POWER_SUPPLY_NAME,POWER_SUPPLY_TYPE,POWER_SUPPLY_STATUS,POWER_SUPPLY_HEALTH,POWER_SUPPLY_PRESENT,POWER_SUPPLY_CHARGE_TYPE,POWER_SUPPLY_CAPACITY,POWER_SUPPLY_VOLTAGE_OCV,POWER_SUPPLY_VOLTAGE_NOW,POWER_SUPPLY_VOLTAGE_MAX,POWER_SUPPLY_CURRENT_NOW,POWER_SUPPLY_CHARGE_CONTROL_LIMIT,POWER_SUPPLY_CHARGE_CONTROL_LIMIT_MAX,POWER_SUPPLY_CONSTANT_CHARGE_CURRENT,POWER_SUPPLY_TEMP,POWER_SUPPLY_TECHNOLOGY,POWER_SUPPLY_CHARGE_COUNTER,POWER_SUPPLY_CYCLE_COUNT,POWER_SUPPLY_CHARGE_FULL_DESIGN,POWER_SUPPLY_CHARGE_FULL,POWER_SUPPLY_MODEL_NAME,POWER_SUPPLY_TIME_TO_FULL_NOW,POWER_SUPPLY_POWER_NOW,POWER_CALC,POWER_SUPPLY_ONLINE,POWER_SUPPLY_VOLTAGE_MIN,POWER_SUPPLY_CURRENT_MAX,POWER_SUPPLY_INPUT_CURRENT_LIMIT,POWER_SUPPLY_USB_TYPE,POWER_SUPPLY_SCOPE" > "$LOG_FILE"
+    echo "Time,POWER_SUPPLY_NAME,POWER_SUPPLY_TYPE,POWER_SUPPLY_STATUS,POWER_SUPPLY_HEALTH,POWER_SUPPLY_PRESENT,POWER_SUPPLY_CHARGE_TYPE,POWER_SUPPLY_CAPACITY,POWER_SUPPLY_VOLTAGE_OCV,POWER_SUPPLY_VOLTAGE_NOW,POWER_SUPPLY_VOLTAGE_MAX,POWER_SUPPLY_CURRENT_NOW,POWER_SUPPLY_CHARGE_CONTROL_LIMIT,POWER_SUPPLY_CHARGE_CONTROL_LIMIT_MAX,POWER_SUPPLY_CONSTANT_CHARGE_CURRENT,POWER_SUPPLY_TEMP,POWER_SUPPLY_TECHNOLOGY,POWER_SUPPLY_CHARGE_COUNTER,POWER_SUPPLY_CYCLE_COUNT,POWER_SUPPLY_CHARGE_FULL_DESIGN,POWER_SUPPLY_CHARGE_FULL,POWER_SUPPLY_MODEL_NAME,POWER_SUPPLY_TIME_TO_FULL_NOW,POWER_SUPPLY_POWER_NOW,POWER_CALC,POWER_SUPPLY_ONLINE,POWER_SUPPLY_VOLTAGE_MIN,POWER_SUPPLY_CURRENT_MAX,POWER_SUPPLY_INPUT_CURRENT_LIMIT,POWER_SUPPLY_USB_TYPE,POWER_SUPPLY_SCOPE,GAUGE_RSOC,GAUGE_SOH,GAUGE_FCC_mAh,GAUGE_RM_mAh,GAUGE_QMAX,GAUGE_CYCLE,RESISTANCE,REAL_TYPE,QUICK_CHARGE_TYPE,PD_VERIFIED,CONNECTOR_TEMP_C,NIGHT_CHARGING,INPUT_SUSPEND" > "$LOG_FILE"
 fi
 
 get_value() {
@@ -36,6 +36,7 @@ get_value() {
 while true; do
     t=$(date +"%Y-%m-%d %H:%M:%S")
     uevent=$(su -c "cat /sys/class/power_supply/*/uevent")
+    qcom=$(su -c 'for f in fg1_rsoc fg1_soh fg1_fcc fg1_rm fg1_qmax fg1_cycle resistance real_type quick_charge_type pd_verifed connector_temp night_charging input_suspend; do printf "%s=%s\n" "$f" "$(cat /sys/class/qcom-battery/$f 2>/dev/null)"; done')
 
     name=$(get_value "$uevent" POWER_SUPPLY_NAME)
     type=$(get_value "$uevent" POWER_SUPPLY_TYPE)
@@ -67,6 +68,20 @@ while true; do
     usb_type=$(get_value "$uevent" POWER_SUPPLY_USB_TYPE)
     scope=$(get_value "$uevent" POWER_SUPPLY_SCOPE)
 
+    gauge_rsoc=$(get_value "$qcom" fg1_rsoc)
+    gauge_soh=$(get_value "$qcom" fg1_soh)
+    gauge_fcc=$(get_value "$qcom" fg1_fcc)
+    gauge_rm=$(get_value "$qcom" fg1_rm)
+    gauge_qmax=$(get_value "$qcom" fg1_qmax)
+    gauge_cycle=$(get_value "$qcom" fg1_cycle)
+    resistance=$(get_value "$qcom" resistance)
+    real_type=$(get_value "$qcom" real_type)
+    quick_charge_type=$(get_value "$qcom" quick_charge_type)
+    pd_verifed=$(get_value "$qcom" pd_verifed)
+    connector_temp=$(get_value "$qcom" connector_temp)
+    night_charging=$(get_value "$qcom" night_charging)
+    input_suspend=$(get_value "$qcom" input_suspend)
+
     voltage_now_v=$(awk "BEGIN {printf \"%.2f\", $voltage_now/1000000}")
     voltage_ocv_v=$(awk "BEGIN {printf \"%.2f\", $voltage_ocv/1000000}")
     voltage_max_v=$(awk "BEGIN {printf \"%.2f\", $voltage_max/1000000}")
@@ -79,6 +94,10 @@ while true; do
     full_now_ma=$((full_now/1000))
     full_design_ma=$((full_design/1000))
     capacity_percent=$(awk "BEGIN {printf \"%.1f\", ($full_now/$full_design)*100}")
+    gauge_fcc_ma=$(( ${gauge_fcc:-0} / 1000 ))
+    gauge_rm_ma=$(( ${gauge_rm:-0} / 1000 ))
+    connector_temp_c=$(awk "BEGIN {printf \"%.1f\", ${connector_temp:-0}/10}")
+    resistance_mohm=$(awk "BEGIN {printf \"%.1f\", ${resistance:-0}/1000}")
 
 	if [ "$status" = "Charging" ] && [ "$ttf_now" -gt 0 ] && [ "$ttf_now" -lt 1440 ]; then
 	    hours=$((ttf_now / 60))
@@ -105,6 +124,12 @@ Full after      : $full_after
 Temperature     : $temp_c °C
 Cycle Count     : $cycle_count
 Maximum Capacity: $full_now_ma mAh ($capacity_percent%)
+Battery SOH     : $gauge_soh%
+Gauge SOC       : $gauge_rsoc%
+Gauge Full      : $gauge_fcc_ma mAh
+Qmax            : $gauge_qmax
+Gauge Cycles    : $gauge_cycle cycles
+Internal Resist : $resistance_mohm mΩ? (raw $resistance)
 EOF
     else
         cat <<EOF
@@ -138,11 +163,24 @@ Online                   : $online
 Input Current Limit      : $input_current_limit
 USB Type                 : $usb_type
 Scope                    : $scope
+Gauge SOC                : $gauge_rsoc%
+Battery SOH              : $gauge_soh%
+Gauge Full               : $gauge_fcc_ma mAh
+Gauge Remaining          : $gauge_rm_ma mAh
+Qmax                     : $gauge_qmax
+Gauge Cycles             : $gauge_cycle cycles
+Internal Resistance      : $resistance_mohm mΩ? (raw $resistance)
+Real Type                : $real_type
+Quick Charge Type        : $quick_charge_type
+PD Verified              : $pd_verifed
+Connector Temp           : $connector_temp_c °C
+Night Charging           : $night_charging
+Input Suspend            : $input_suspend
 EOF
     fi
 
     if [ $LOGGING -eq 1 ]; then
-        echo "$t,$name,$type,$status,$health,$present,$charge_type,$capacity,$voltage_ocv_v,$voltage_now_v,$voltage_max_v,$current_now_a,$charge_control_limit,$charge_control_limit_max,$constant_charge_current_a,$temp_c,$tech,$charge_counter,$cycle_count,$full_design_ma,$full_now_ma,$model,$ttf_now,$power_now_w,$power_calc,$online,$voltage_min_v,$current_max,$input_current_limit,$usb_type,$scope" >> "$LOG_FILE"
+        echo "$t,$name,$type,$status,$health,$present,$charge_type,$capacity,$voltage_ocv_v,$voltage_now_v,$voltage_max_v,$current_now_a,$charge_control_limit,$charge_control_limit_max,$constant_charge_current_a,$temp_c,$tech,$charge_counter,$cycle_count,$full_design_ma,$full_now_ma,$model,$ttf_now,$power_now_w,$power_calc,$online,$voltage_min_v,$current_max,$input_current_limit,$usb_type,$scope,$gauge_rsoc,$gauge_soh,$gauge_fcc_ma,$gauge_rm_ma,$gauge_qmax,$gauge_cycle,$resistance,$real_type,$quick_charge_type,$pd_verifed,$connector_temp_c,$night_charging,$input_suspend" >> "$LOG_FILE"
     fi
 
     sleep $INTERVAL
